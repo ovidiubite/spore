@@ -3,6 +3,7 @@ package hooks
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/versality/spore/internal/account"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,10 +88,5 @@ func mainRepoRoot(start string) string {
 }
 
 func claudeMemoryDir(root string) string {
-	base := os.Getenv("CLAUDE_CONFIG_DIR")
-	if base == "" {
-		home, _ := os.UserHomeDir()
-		base = filepath.Join(home, ".claude")
-	}
-	return filepath.Join(base, "projects", transcript.ClaudeProjectKey(root), "memory")
+	return filepath.Join(account.ConfigDir(), "projects", transcript.ClaudeProjectKey(root), "memory")
 }

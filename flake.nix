@@ -430,7 +430,7 @@
                   # dirs stay real and unmanaged siblings survive.
                   for root in ["/home/spore-test/.claude/skills", "/home/spore-test/.agents/skills"]:
                       machine.succeed(f"test -d {root} && test ! -L {root}")
-                      for skill in ["diagram", "select-agent", "spore-bootstrap"]:
+                      for skill in ["diagram", "select-account", "select-agent", "spore-bootstrap"]:
                           machine.succeed(f"test -L {root}/{skill} && test -f {root}/{skill}/SKILL.md")
                   machine.succeed("test -x /home/spore-test/.agents/skills/diagram/diagram")
 

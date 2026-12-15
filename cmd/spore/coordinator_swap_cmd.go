@@ -11,16 +11,17 @@ import (
 	"github.com/versality/spore/internal/fleet"
 )
 
-const coordinatorSwapUsage = `spore coordinator swap - respawn the coordinator under another driver
+const coordinatorSwapUsage = `spore coordinator swap - respawn the coordinator under another driver or account
 
 Usage:
-  spore coordinator swap --to claude|codex [--model M] [--project NAME]
-                         [--session NAME] [--no-wrap] [--force]
-                         [--wrap-timeout D]
+  spore coordinator swap [--to claude|codex] [--model M] [--account NAME]
+                         [--project NAME] [--session NAME] [--no-wrap]
+                         [--force] [--wrap-timeout D]
 
 Steps: ask the live coordinator (through its inbox) to flush state.md
 and wait for the write; set SPORE_COORDINATOR_PROVIDER/MODEL in the
-tmux session env; set [coordinator] driver/model in the host-side
+tmux session env (plus SPORE_COORDINATOR_ACCOUNT and CLAUDE_CONFIG_DIR);
+set [coordinator] driver/model/account in the host-side
 override (<state dir>/coordinator/driver.toml, which beats spore.toml;
 the project tree is never written); respawn the session's first pane. A failed step undoes the earlier
 ones. The agent is SPORE_COORDINATOR_AGENT from the session env, then
@@ -28,7 +29,10 @@ the tmux global env, then the driver's own binary; the caller's env
 is ignored.
 
 Without --model, a driver change clears the model and a same-driver
-swap keeps it.
+swap keeps it. Without --account, a claude target keeps the running
+Claude account and a codex target drops it. --account needs a claude
+target (codex accounts are not supported); "default" is ~/.claude.
+Register accounts with spore account add.
 
 From an operator shell: run in the project tree, or pass --project.
 A coordinator found through [coordinator] external_session_pattern
@@ -37,8 +41,9 @@ From inside the coordinator pane: flush state.md yourself, then run
 with --no-wrap; the pane (and this command) is replaced.
 
 Flags:
-  --to D            new driver: claude or codex (required)
+  --to D            new driver: claude or codex (default: the running one)
   --model M         model for the new driver
+  --account NAME    Claude account to run under (spore account ls)
   --project NAME    target spore/NAME/coordinator (default: cwd project)
   --session NAME    target tmux session (overrides --project)
   --no-wrap         skip the state.md flush request
@@ -50,6 +55,7 @@ func runCoordinatorSwap(args []string) int {
 	fs := flag.NewFlagSet("coordinator swap", flag.ContinueOnError)
 	to := fs.String("to", "", "")
 	model := fs.String("model", "", "")
+	acct := fs.String("account", "", "")
 	project := fs.String("project", "", "")
 	session := fs.String("session", "", "")
 	noWrap := fs.Bool("no-wrap", false, "")
@@ -66,16 +72,15 @@ func runCoordinatorSwap(args []string) int {
 		fmt.Print(coordinatorSwapUsage)
 		return 0
 	}
-	if fs.NArg() != 0 || *to == "" {
+	modelSet, acctSet := false, false
+	fs.Visit(func(f *flag.Flag) {
+		modelSet = modelSet || f.Name == "model"
+		acctSet = acctSet || f.Name == "account"
+	})
+	if fs.NArg() != 0 || (*to == "" && !acctSet) {
 		fmt.Fprint(os.Stderr, coordinatorSwapUsage)
 		return 2
 	}
-	modelSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "model" {
-			modelSet = true
-		}
-	})
 
 	target := *session
 	switch {
@@ -96,6 +101,8 @@ func runCoordinatorSwap(args []string) int {
 		To:          *to,
 		Model:       *model,
 		ModelSet:    modelSet,
+		Account:     *acct,
+		AccountSet:  acctSet,
 		Wrap:        !*noWrap,
 		Force:       *force,
 		WrapTimeout: *wrapTimeout,
@@ -109,6 +116,6 @@ func runCoordinatorSwap(args []string) int {
 		}
 		return 1
 	}
-	fmt.Printf("coordinator: swapped %s to %s (pane %s)\n", target, res.Config.Driver, res.Pane)
+	fmt.Printf("coordinator: swapped %s to %s, account %s (pane %s)\n", target, res.Config.Driver, accountName(res.Config.Account), res.Pane)
 	return 0
 }

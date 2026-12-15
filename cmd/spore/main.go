@@ -40,6 +40,7 @@ Commands:
   lint       Run portable lints over the working tree.
   hooks      Install or run claude-code / git hooks.
   budget     Track rolling 5h + 7d Anthropic spend; gate Stop on cap crossings.
+  account    Manage the Claude accounts (config dirs) agents run under.
   coordinator  Coordinator session lifecycle (start/stop/restart/status) plus support hooks.
   worker     Worker support hooks (token-monitor).
   migrate    Apply pending host-state migrations bundled with the CLI.
@@ -169,6 +170,8 @@ func main() {
 		os.Exit(runInstall(args))
 	case "budget":
 		os.Exit(runBudget(args))
+	case "account":
+		os.Exit(runAccount(args))
 	case "coordinator":
 		os.Exit(runCoordinator(args))
 	case "worker":

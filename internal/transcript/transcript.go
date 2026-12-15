@@ -6,6 +6,7 @@ package transcript
 import (
 	"bufio"
 	"encoding/json"
+	"github.com/versality/spore/internal/account"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -172,11 +173,10 @@ func ClaudeProjectKey(path string) string {
 }
 
 // FindFallbackTranscript locates the newest *.jsonl under
-// ~/.claude/projects/<encoded ProjectDir>/ when the hook payload omits
+// <claude config dir>/projects/<encoded ProjectDir>/ when the hook payload omits
 // transcript_path. Returns "" when nothing is found.
 func FindFallbackTranscript() string {
-	home, _ := os.UserHomeDir()
-	projDir := filepath.Join(home, ".claude", "projects", ClaudeProjectKey(ProjectDir()))
+	projDir := filepath.Join(account.ConfigDir(), "projects", ClaudeProjectKey(ProjectDir()))
 
 	entries, err := os.ReadDir(projDir)
 	if err != nil {

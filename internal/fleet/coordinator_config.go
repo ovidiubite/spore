@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/versality/spore/internal/account"
 	"github.com/versality/spore/internal/sporetoml"
 	"github.com/versality/spore/internal/task"
 )
@@ -38,6 +39,11 @@ type CoordinatorConfig struct {
 	// session running outside the kernel's spore/<project>/coordinator
 	// slot). Empty disables the check and the kernel spawns its own.
 	ExternalSessionPattern string
+
+	// Account is the Claude account (see internal/account) a claude
+	// coordinator runs under. Host-specific, so it comes only from the
+	// driver override, never spore.toml. Empty is the default account.
+	Account string
 }
 
 // LoadCoordinatorConfig reads `[coordinator]` from <projectRoot>/spore.toml,
@@ -84,8 +90,8 @@ func DriverOverridePath(projectRoot string) (string, error) {
 }
 
 // parseDriverOverride reads [coordinator] from the override file. Only
-// driver and model are allowed: brief and the session pattern stay
-// project config.
+// driver, model, and account are allowed: brief and the session
+// pattern stay project config.
 func parseDriverOverride(content string) (CoordinatorConfig, error) {
 	entries, err := sporetoml.ParseSection(content, "coordinator")
 	if err != nil {
@@ -98,8 +104,10 @@ func parseDriverOverride(content string) (CoordinatorConfig, error) {
 			ov.Driver = e.Value
 		case "model":
 			ov.Model = e.Value
+		case "account":
+			ov.Account = e.Value
 		default:
-			return CoordinatorConfig{}, fmt.Errorf("line %d: key %q not allowed in the driver override, only driver and model", e.Line, e.Key)
+			return CoordinatorConfig{}, fmt.Errorf("line %d: key %q not allowed in the driver override, only driver, model, and account", e.Line, e.Key)
 		}
 	}
 	return ov, nil
@@ -112,6 +120,7 @@ func applyDriverOverride(cfg, ov CoordinatorConfig) CoordinatorConfig {
 	if ov.Driver != "" {
 		cfg.Driver, cfg.Model = ov.Driver, ov.Model
 	}
+	cfg.Account = ov.Account
 	return cfg
 }
 
@@ -154,10 +163,11 @@ type driverPlan struct {
 	cfg          CoordinatorConfig
 }
 
-// planCoordinatorDriver computes the driver override with driver and
-// model set in [coordinator]. An empty model deletes the key. spore.toml
+// planCoordinatorDriver computes the driver override with driver,
+// model, and account set in [coordinator]. An empty model or a
+// default account deletes the key. spore.toml
 // is read for the effective config but never written; nothing is.
-func planCoordinatorDriver(projectRoot, driver, model string) (driverPlan, error) {
+func planCoordinatorDriver(projectRoot, driver, model, acct string) (driverPlan, error) {
 	var p driverPlan
 	entries, err := sporetoml.ReadSection(projectRoot, "coordinator")
 	if err != nil {
@@ -183,6 +193,11 @@ func planCoordinatorDriver(projectRoot, driver, model string) (driverPlan, error
 		p.content = sporetoml.DeleteKey(p.content, "coordinator", "model")
 	} else {
 		p.content = sporetoml.SetKey(p.content, "coordinator", "model", model)
+	}
+	if acct == "" || acct == account.Default {
+		p.content = sporetoml.DeleteKey(p.content, "coordinator", "account")
+	} else {
+		p.content = sporetoml.SetKey(p.content, "coordinator", "account", acct)
 	}
 	ov, err := parseDriverOverride(p.content)
 	if err != nil {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/versality/spore/internal/task/frontmatter"
 )
 
 func TestWorkerSessionArgsOmitAutoConnectIDE(t *testing.T) {
@@ -19,7 +21,7 @@ func TestWorkerSessionArgsOmitAutoConnectIDE(t *testing.T) {
 	t.Setenv("SPORE_COORDINATOR_STATE_DIR", t.TempDir())
 	t.Setenv("CLAUDE_CODE_AUTO_CONNECT_IDE", "1")
 
-	args, err := workerSessionArgs(root, "feature-x", "s", filepath.Join(root, ".worktrees", "feature-x"))
+	args, err := workerSessionArgs(root, "feature-x", "s", filepath.Join(root, ".worktrees", "feature-x"), frontmatter.Meta{})
 	if err != nil {
 		t.Fatal(err)
 	}

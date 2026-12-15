@@ -40,6 +40,7 @@ Subcommands:
   status          Print whether the coordinator session is alive.
   swap            Respawn the coordinator under another driver (claude|codex).
   agents          List swap drivers: current, available, or missing.
+  accounts        List Claude accounts: current, signed-in, or signed-out.
   role-brief      Render the coordinator role brief to stdout.
   state           List state.md blocks and archive done ones host-side.
   state-debt      Scan state.md for prose lessons that should be lifted.
@@ -69,6 +70,8 @@ func runCoordinator(args []string) int {
 		return runCoordinatorStatus(rest)
 	case "swap":
 		return runCoordinatorSwap(rest)
+	case "accounts":
+		return runCoordinatorAccounts(rest)
 	case "agents":
 		return runCoordinatorAgents(rest)
 	case "role-brief":

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/versality/spore/internal/account"
 	"github.com/versality/spore/internal/sporetoml"
 	"github.com/versality/spore/internal/task"
 	"github.com/versality/spore/internal/task/frontmatter"
@@ -56,16 +57,10 @@ func LoadWorkersConfig(projectRoot string) (WorkersConfig, error) {
 	return applyWorkersOverlay(cfg, ov, seen), nil
 }
 
-// WorkersOverlayPath is the host-side `[fleet.workers]` file
-// `spore fleet worker-agent` writes: <StateDirForProject>/workers.toml.
-// It lives outside the project tree so a consumer without spore.toml
-// never gets one.
+// WorkersOverlayPath is task.WorkersOverlayPath: the spawn path in
+// task reads the overlay's account key.
 func WorkersOverlayPath(projectRoot string) (string, error) {
-	dir, err := task.StateDirForProject(projectRoot)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "workers.toml"), nil
+	return task.WorkersOverlayPath(projectRoot)
 }
 
 func readWorkersFile(path string) (WorkersConfig, workersSeen, error) {
@@ -142,11 +137,15 @@ func parseWorkersSections(content string) (WorkersConfig, workersSeen, error) {
 			}
 			key := strings.TrimSpace(line[:eq])
 			val := sporetoml.StripQuotes(strings.TrimSpace(line[eq+1:]))
-			if key != "default" {
+			switch key {
+			case "default":
+				cfg.Default = val
+				seen.Default = true
+			case "account":
+				// Read by task.WorkerAccount from the overlay only.
+			default:
 				return WorkersConfig{}, workersSeen{}, fmt.Errorf("line %d: unknown key %q in [fleet.workers]", lineNum, key)
 			}
-			cfg.Default = val
-			seen.Default = true
 		case "fleet.workers.ratio":
 			eq := strings.IndexByte(line, '=')
 			if eq <= 0 {
@@ -299,6 +298,30 @@ func EffectiveWorkerDefault(projectRoot string) (agent, source string, err error
 // deletes the key when agent is "" and removes the file once nothing
 // is left in it. spore.toml is never written. Returns the overlay path.
 func SetWorkerDefault(projectRoot, agent string) (string, error) {
+	return setOverlayKey(projectRoot, "default", agent)
+}
+
+// SetWorkerAccount writes `account = name` into the host overlay, or
+// deletes the key when name is "" or the default account. Workers
+// spawned afterwards run under it; running ones keep theirs.
+func SetWorkerAccount(projectRoot, name string) (string, error) {
+	if name == account.Default {
+		name = ""
+	}
+	return setOverlayKey(projectRoot, "account", name)
+}
+
+// EffectiveWorkerAccount is the account a claude worker without an
+// `account:` frontmatter key spawns under.
+func EffectiveWorkerAccount(projectRoot string) (string, error) {
+	name, err := task.OverlayWorkerAccount(projectRoot)
+	if name == "" && err == nil {
+		name = account.Default
+	}
+	return name, err
+}
+
+func setOverlayKey(projectRoot, key, value string) (string, error) {
 	path, err := WorkersOverlayPath(projectRoot)
 	if err != nil {
 		return "", fmt.Errorf("workers: %w", err)
@@ -307,11 +330,11 @@ func SetWorkerDefault(projectRoot, agent string) (string, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return "", fmt.Errorf("workers: read %s: %w", path, err)
 	}
-	if agent == "" {
+	if value == "" {
 		if err != nil {
 			return path, nil
 		}
-		content := sporetoml.DeleteKey(string(b), "fleet.workers", "default")
+		content := sporetoml.DeleteKey(string(b), "fleet.workers", key)
 		if overlayEmpty(content) {
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				return "", fmt.Errorf("workers: remove %s: %w", path, err)
@@ -320,7 +343,7 @@ func SetWorkerDefault(projectRoot, agent string) (string, error) {
 		}
 		return path, writeOverlay(path, content)
 	}
-	content := sporetoml.SetKey(string(b), "fleet.workers", "default", agent)
+	content := sporetoml.SetKey(string(b), "fleet.workers", key, value)
 	if _, _, err := parseWorkersSections(content); err != nil {
 		return "", fmt.Errorf("workers: %s: %w", path, err)
 	}
