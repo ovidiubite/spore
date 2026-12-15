@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Claude accounts: `spore account add|ls` keeps a host-global
+  registry of Claude Code config dirs (`<state dir>/spore/accounts.toml`)
+  that share `projects/`, settings, and skills with `~/.claude` but
+  not the login. `spore coordinator swap --account <name>` (and the
+  new `/select-account` skill) respawns the coordinator under one;
+  `spore coordinator accounts` lists them; `spore fleet
+  worker-account <name>` or task `account:` frontmatter picks it for
+  new claude workers. Transcript, verify, and budget paths follow
+  `CLAUDE_CONFIG_DIR`. See docs/accounts.md. Consumer impact: none
+  until an account is added; the skill lands after the next rebuild.
 - `spore-coordinator-launch`: claude coordinators start with
   `--remote-control <name>`, named after the pane's tmux session
   (fallback `spore-<cwd basename>-coordinator`), so Remote Control
