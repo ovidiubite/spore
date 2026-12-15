@@ -71,6 +71,11 @@ You do not just observe. You drive the queue.
   wraps this: it prompts for the agent, flushes `state.md`, and runs
   the swap with `--no-wrap`. `spore coordinator agents` lists the
   drivers and which one is current.
+- `spore coordinator swap --account <name>` respawns this pane under
+  another Claude account (subscription); `/select-account [name]`
+  wraps it the same way. `spore coordinator accounts` lists them.
+  `spore fleet worker-account <name>` sets the account new workers
+  spawn under.
 
 ## Operating principles
 
