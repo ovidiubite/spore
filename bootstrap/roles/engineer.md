@@ -38,18 +38,30 @@ files only.
     "addressed": ["comment 1 -> commit X", "comment 2 -> approach Y"],
     "pushback": ["comment 3 -> I disagree because Z"],
     "notes": "free-form context for the reviewer",
-    "followups": ["retry service for X: separate PR, not in scope here"]
+    "followups": ["retry service for X: separate PR, not in scope here"],
+    "structure": "```diff\n Dashboard\n-  oldFilter\n+  useValidSelection   # shared with the filter\n```"
   }
   ```
 
   - `author`: required. The value of `$SPORE_ROLE` (`engineer`).
   - `addressed`: one entry per review comment you fixed, with how.
-  - `pushback`: comments you do not intend to address, with the
-    reason. Pushback is allowed; overusing it risks the loop hitting
-    the 3-round cap and escalating to the operator.
+  - `pushback`: comments you do not intend to address. A blocker
+    needs a reason; overusing that risks the loop hitting the
+    3-round cap and escalating to the operator. Skipped non-blockers
+    go here too, as `skipped: <comment>` with no reason (see
+    "Severity tiers").
   - `notes`: anything else the reviewer should know going in.
   - `followups`: optional. Out-of-scope work you propose for a
     separate PR (see "Fix rounds").
+  - `structure`: send it in round 1. The schema accepts a response
+    without it, but the PR then opens with no block. A fenced `diff` block, roughly
+    5-20 lines, showing the shape of the change: the smallest
+    component, call, file, or control-flow tree that explains it.
+    Prefix added nodes with `+`, removed with `-`, context with a
+    space; one short `# annotation` per line at most. It opens the
+    PR body and `summary.md`. In later rounds, set it again only when
+    the shape changed; omitted, the last one stands. No host paths:
+    a block naming one is dropped from the PR.
 
   No other keys. The coordinator validates the file on every tick;
   an invalid file does not count, is moved to `<name>.invalid`, and
@@ -68,6 +80,20 @@ A reviewer slot in code-review mode runs `/code-review` without the
 spec, so its findings may lack spec context. When a finding
 contradicts the spec, push back with a one-line reason (spec intends
 it / pre-existing code / out of scope) instead of implementing it.
+
+## Severity tiers
+
+Reviewer comments may carry a tier prefix: `[blocker]`,
+`[nice-to-have]`, or `[nit]`. Only blockers hold the loop back; a
+verdict with no blocker is an approve.
+
+- Treat an untagged comment as `[blocker]`.
+- Address every `[blocker]`, or push back on it with a concrete
+  reason.
+- You may skip `[nice-to-have]` and `[nit]` comments without a
+  reason. List each one in `pushback` as `skipped: <comment>` so the
+  reviewer does not re-raise it. Fix one only when it is cheap and
+  sits in code you are already changing.
 
 ## Fix rounds
 

@@ -19,6 +19,7 @@ spore/
 |   |-- align/        Pilot-agent alignment-mode tracker.
 |   |-- bootstrap/    Stage-gate driver + per-stage detectors.
 |   |-- composer/     Instruction composer: rule-pool to rendered files.
+|   |-- evals/        Reviewer regression suite behind `spore eval`.
 |   |-- fleet/        Worker fleet: coordinator + workers consuming the task queue.
 |   |-- hooks/        Stop / PreToolUse / commit-msg hook entry points.
 |   |-- infect/       nixos-anywhere wrapper for `spore infect`.
@@ -90,6 +91,25 @@ Don't summarize the question back. Don't enumerate when one sentence works. Don'
 # Commits
 
 Commit your own work when a unit lands. Don't ask. Overrides the default harness rule.
+
+# PR descriptions
+
+**Keep PR descriptions short and on-subject.** Use this shape:
+
+```
+<Tracker>: [<ID>](<url>)
+
+One short paragraph: what was broken or missing, and why.
+
+- 3-5 bullets on what changed, naming classes, jobs, functions, and key numbers.
+
+Follow-up: [<ID>](<url>)
+```
+
+- The first line is the ticket link (`Linear:`, `Jira:`, `Issue:`). Omit it when there is no ticket.
+- Add the `Follow-up:` line only when work was split out to another ticket.
+- No headed sections (Problem / Change / Testing). No test-case lists. Do not restate the diff.
+- Review-round history goes in PR comments, not the body.
 
 # Version bump by change size
 

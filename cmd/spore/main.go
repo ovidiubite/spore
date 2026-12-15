@@ -47,6 +47,7 @@ Commands:
   show       Open <path>[:<line>[:<col>]] in the connected editor.
   code       Editor helpers (workspace: VS Code multi-root of all worktrees).
   gh         Act on GitHub as the project's GitHub App (config, token, exec).
+  eval       Reviewer regression suite (candidates, confirm, run, promote).
 `
 
 const lintUsage = `spore lint - run portable lints over the working tree
@@ -182,6 +183,8 @@ func main() {
 		os.Exit(runCode(args))
 	case "gh":
 		os.Exit(runGH(args))
+	case "eval":
+		os.Exit(runEval(args))
 	default:
 		fmt.Fprintf(os.Stderr, "spore: unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
@@ -192,6 +195,7 @@ func runCompose(args []string) error {
 	fs := flag.NewFlagSet("compose", flag.ContinueOnError)
 	consumer := fs.String("consumer", "", "consumer name (file under <rules>/consumers/<name>.txt)")
 	rulesDir := fs.String("rules", "rules", "rule pool directory")
+	addDefaults := fs.Bool("add-defaults", false, "append missing default core fragments to the consumer list, copy them into the pool, and rewrite the list's `# target:` files")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -200,6 +204,15 @@ func runCompose(args []string) error {
 	}
 
 	consumerPath := filepath.Join(*rulesDir, "consumers", *consumer+".txt")
+	if *addDefaults {
+		added, err := composer.AddDefaults(*rulesDir, consumerPath, spore.CorePool())
+		if err != nil {
+			return err
+		}
+		for _, id := range added {
+			fmt.Fprintf(os.Stderr, "spore compose: added %s to %s\n", id, consumerPath)
+		}
+	}
 	root, err := os.Getwd()
 	if err != nil {
 		return err
@@ -215,6 +228,21 @@ func runCompose(args []string) error {
 	out, err := composer.Compose(*rulesDir, consumerPath, opts)
 	if err != nil {
 		return err
+	}
+	if *addDefaults {
+		targets, err := composer.Targets(consumerPath)
+		if err != nil {
+			return err
+		}
+		if len(targets) > 0 {
+			for _, t := range targets {
+				if err := os.WriteFile(filepath.Join(root, t), []byte(out), 0o644); err != nil {
+					return err
+				}
+				fmt.Fprintf(os.Stderr, "spore compose: rendered %s\n", t)
+			}
+			return nil
+		}
 	}
 	_, err = os.Stdout.WriteString(out)
 	return err
