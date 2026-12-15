@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/versality/spore/internal/account"
 	"github.com/versality/spore/internal/task"
 )
 
@@ -39,11 +40,15 @@ var ErrWrapTimeout = errors.New("coordinator swap: state.md not flushed before t
 // pane was spawned with.
 type SwapSpec struct {
 	Session string
-	// To is the new driver: "claude" or "codex".
+	// To is the new driver: "claude" or "codex". Empty keeps the
+	// running driver.
 	To string
 	// Model is the new model when ModelSet; see SwapModel.
 	Model    string
 	ModelSet bool
+	// Account is the Claude account when AccountSet; see SwapAccount.
+	Account    string
+	AccountSet bool
 	// Wrap asks the live coordinator to flush state.md first.
 	Wrap bool
 	// Force proceeds after a wrap timeout instead of aborting.
@@ -79,7 +84,23 @@ func SwapModel(cur CoordinatorConfig, to, model string, modelSet bool) string {
 	return cur.Model
 }
 
-// runningConfig is the driver and model the pane was launched with:
+// SwapAccount resolves the Claude account to write: an explicit
+// account wins; a codex target runs none; a claude target keeps the
+// current one. "" is the default account.
+func SwapAccount(cur CoordinatorConfig, to, acct string, acctSet bool) string {
+	switch {
+	case to != "claude":
+		return ""
+	case acctSet && acct != account.Default:
+		return acct
+	case acctSet:
+		return ""
+	}
+	return cur.Account
+}
+
+// runningConfig is the driver, model, and account the pane was
+// launched with:
 // the session env first (it beats file config at spawn), then the host
 // driver override over spore.toml, then the kernel default driver.
 func runningConfig(root string, env map[string]string) CoordinatorConfig {
@@ -89,6 +110,9 @@ func runningConfig(root string, env map[string]string) CoordinatorConfig {
 	}
 	if v, ok := env["SPORE_COORDINATOR_MODEL"]; ok {
 		cfg.Model = v
+	}
+	if v, ok := env[CoordinatorAccountEnv]; ok {
+		cfg.Account = v
 	}
 	if cfg.Driver == "" {
 		cfg.Driver = "claude"
@@ -107,8 +131,11 @@ func SwapCoordinator(spec SwapSpec) (SwapResult, error) {
 			spec.Log(fmt.Sprintf(format, a...))
 		}
 	}
-	if spec.To != "claude" && spec.To != "codex" {
+	if spec.To != "" && spec.To != "claude" && spec.To != "codex" {
 		return SwapResult{}, fmt.Errorf("coordinator swap: --to must be claude or codex, got %q", spec.To)
+	}
+	if spec.To == "" && !spec.AccountSet {
+		return SwapResult{}, fmt.Errorf("coordinator swap: need --to, --account, or both")
 	}
 	env, err := readTmuxEnv("-t", exactSession(spec.Session))
 	if err != nil {
@@ -117,6 +144,22 @@ func SwapCoordinator(spec SwapSpec) (SwapResult, error) {
 	root := env.vals["SPORE_PROJECT_ROOT"]
 	if root == "" {
 		return SwapResult{}, fmt.Errorf("coordinator swap: session %s has no SPORE_PROJECT_ROOT in its env", spec.Session)
+	}
+	running := runningConfig(root, env.vals)
+	if spec.To == "" {
+		spec.To = running.Driver
+	}
+	if spec.AccountSet && spec.To != "claude" {
+		return SwapResult{}, fmt.Errorf("coordinator swap: --account picks a Claude account; the target driver is %s, and codex accounts are not supported", spec.To)
+	}
+	acct := SwapAccount(running, spec.To, spec.Account, spec.AccountSet)
+	reg, err := account.Load()
+	if err != nil {
+		return SwapResult{}, fmt.Errorf("coordinator swap: %w", err)
+	}
+	configDir, err := reg.Dir(acct)
+	if err != nil {
+		return SwapResult{}, fmt.Errorf("coordinator swap: %w", err)
 	}
 	pane, err := coordinatorPane(spec.Session)
 	if err != nil {
@@ -150,8 +193,8 @@ func SwapCoordinator(spec SwapSpec) (SwapResult, error) {
 		}
 	}
 
-	model := SwapModel(runningConfig(root, env.vals), spec.To, spec.Model, spec.ModelSet)
-	plan, err := planCoordinatorDriver(root, spec.To, model)
+	model := SwapModel(running, spec.To, spec.Model, spec.ModelSet)
+	plan, err := planCoordinatorDriver(root, spec.To, model, acct)
 	if err != nil {
 		return res, err
 	}
@@ -174,7 +217,7 @@ func SwapCoordinator(spec SwapSpec) (SwapResult, error) {
 	// steps so the operator is not left with a flipped override and the
 	// old agent still running.
 	target := exactSession(spec.Session)
-	for _, args := range swapEnvCommands(target, plan.cfg) {
+	for _, args := range swapEnvCommands(target, plan.cfg, configDir) {
 		if _, err := swapTmux(args...); err != nil {
 			return res, fmt.Errorf("coordinator swap: %w; %s", err, restoreSwapEnv(target, env, "driver override and the pane untouched"))
 		}
@@ -182,7 +225,7 @@ func SwapCoordinator(spec SwapSpec) (SwapResult, error) {
 	if err := plan.write(); err != nil {
 		return res, fmt.Errorf("%w; %s", err, restoreSwapEnv(target, env, "driver override and the pane untouched"))
 	}
-	logf("coordinator swap: %s driver=%s model=%s", plan.path, plan.cfg.Driver, displayModel(plan.cfg.Model))
+	logf("coordinator swap: %s driver=%s model=%s account=%s", plan.path, plan.cfg.Driver, displayModel(plan.cfg.Model), displayAccount(plan.cfg.Account))
 	logf("coordinator swap: respawning %s (%s) with %s", spec.Session, pane, agent)
 	if _, err := swapTmux(respawnCommand(pane, root, agent, rolePath)...); err != nil {
 		left := "driver override restored"
@@ -232,30 +275,34 @@ func exactSession(session string) string {
 	return "=" + session
 }
 
-// swapEnvCommands sets provider and model in the session env, which
-// respawn-pane layers over the global env. A cleared model is marked -r
-// so a value inherited by the tmux server (e.g. from
+// swapEnv lists the session env keys a swap sets, in order.
+var swapEnv = []string{"SPORE_COORDINATOR_PROVIDER", "SPORE_COORDINATOR_MODEL", CoordinatorAccountEnv, account.ConfigDirEnv}
+
+// swapEnvCommands sets provider, model, and account in the session
+// env, which respawn-pane layers over the global env. A cleared value
+// is marked -r so one inherited by the tmux server (e.g. from
 // /etc/spore/coordinator.env) cannot leak back in.
-func swapEnvCommands(target string, cfg CoordinatorConfig) [][]string {
-	model := []string{"set-environment", "-t", target, "-r", "SPORE_COORDINATOR_MODEL"}
-	if cfg.Model != "" {
-		model = []string{"set-environment", "-t", target, "SPORE_COORDINATOR_MODEL", cfg.Model}
+func swapEnvCommands(target string, cfg CoordinatorConfig, configDir string) [][]string {
+	vals := []string{cfg.Driver, cfg.Model, cfg.Account, configDir}
+	out := make([][]string, len(swapEnv))
+	for i, k := range swapEnv {
+		out[i] = []string{"set-environment", "-t", target, "-r", k}
+		if vals[i] != "" {
+			out[i] = []string{"set-environment", "-t", target, k, vals[i]}
+		}
 	}
-	return [][]string{
-		{"set-environment", "-t", target, "SPORE_COORDINATOR_PROVIDER", cfg.Driver},
-		model,
-	}
+	return out
 }
 
 func respawnCommand(pane, root, agent, rolePath string) []string {
 	return []string{"respawn-pane", "-k", "-t", pane, "-c", root, coordinatorShellCommand(agent, rolePath)}
 }
 
-// restoreSwapEnv puts provider and model back as they were and returns
+// restoreSwapEnv puts the swapEnv keys back as they were and returns
 // a description of the state left behind, for the error message.
 func restoreSwapEnv(target string, prev tmuxEnv, left string) string {
 	var failed []string
-	for _, k := range []string{"SPORE_COORDINATOR_PROVIDER", "SPORE_COORDINATOR_MODEL"} {
+	for _, k := range swapEnv {
 		args := []string{"set-environment", "-t", target, "-u", k}
 		if v, ok := prev.vals[k]; ok {
 			args = []string{"set-environment", "-t", target, k, v}
@@ -365,6 +412,13 @@ func insideSession(session string) bool {
 	}
 	out, err := swapTmux("display-message", "-p", "-t", pane, "#{session_name}")
 	return err == nil && strings.TrimSpace(string(out)) == session
+}
+
+func displayAccount(a string) string {
+	if a == "" {
+		return account.Default
+	}
+	return a
 }
 
 func displayModel(m string) string {

@@ -128,6 +128,7 @@ func TestLoadCoordinatorConfigDriverOverride(t *testing.T) {
 		{"driver only clears model", "[coordinator]\ndriver = \"codex\"\n", CoordinatorConfig{Driver: "codex", Brief: "docs/helm.md"}, false},
 		{"driver and model", "[coordinator]\ndriver = \"codex\"\nmodel = \"gpt-5.5\"\n", CoordinatorConfig{Driver: "codex", Model: "gpt-5.5", Brief: "docs/helm.md"}, false},
 		{"model without driver ignored", "[coordinator]\nmodel = \"gpt-5.5\"\n", CoordinatorConfig{Driver: "claude", Model: "opus", Brief: "docs/helm.md"}, false},
+		{"account without driver", "[coordinator]\naccount = \"work\"\n", CoordinatorConfig{Driver: "claude", Model: "opus", Brief: "docs/helm.md", Account: "work"}, false},
 		{"bad key", "[coordinator]\ndriver = \"codex\"\nbrief = \"x.md\"\n", CoordinatorConfig{Driver: "claude", Model: "opus", Brief: "docs/helm.md"}, true},
 	}
 	for _, c := range cases {
@@ -310,5 +311,45 @@ func TestCoordinatorSessionArgsRecordsExplicitAgent(t *testing.T) {
 	}
 	if got := envValue(args, CoordinatorAgentEnv); got != "/usr/local/bin/spore-coordinator-launch" {
 		t.Errorf("%s = %q", CoordinatorAgentEnv, got)
+	}
+}
+
+func TestCoordinatorSessionArgsAccount(t *testing.T) {
+	t.Setenv("SPORE_COORDINATOR_STATE_DIR", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("SPORE_COORDINATOR_PROVIDER", "")
+	root := newGitRepoFor(t, "demo-project")
+	writeAccountRegistry(t, "work", "/h/.claude-accounts/work")
+
+	args, err := coordinatorSessionArgs(root, "s", "/role.md", CoordinatorConfig{Account: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if envValue(args, "CLAUDE_CONFIG_DIR") != "/h/.claude-accounts/work" || envValue(args, CoordinatorAccountEnv) != "work" {
+		t.Errorf("claude coordinator account env missing: %v", args)
+	}
+	for _, cfg := range []CoordinatorConfig{{}, {Account: "default"}, {Driver: "codex", Account: "work"}} {
+		args, err := coordinatorSessionArgs(root, "s", "/role.md", cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasEnvArg(args, "CLAUDE_CONFIG_DIR") || hasEnvArg(args, CoordinatorAccountEnv) {
+			t.Errorf("%+v: account env set: %v", cfg, args)
+		}
+	}
+	if _, err := coordinatorSessionArgs(root, "s", "/role.md", CoordinatorConfig{Account: "gone"}); err == nil {
+		t.Error("unregistered account accepted")
+	}
+}
+
+// writeAccountRegistry registers name -> dir under $XDG_STATE_HOME.
+func writeAccountRegistry(t *testing.T, name, dir string) {
+	t.Helper()
+	path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "spore", "accounts.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[accounts]\n"+name+" = \""+dir+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

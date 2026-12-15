@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/versality/spore/codexpolicy"
+	"github.com/versality/spore/internal/account"
 	"github.com/versality/spore/internal/editor"
 	"github.com/versality/spore/internal/task"
 )
@@ -168,7 +169,39 @@ func coordinatorSessionArgs(projectRoot, session, rolePath string, tomlCfg Coord
 	if v := coordinatorAutoConnectIDE(projectRoot); v != "" {
 		args = append(args, "-e", editor.AutoConnectIDEEnv+"="+v)
 	}
+	acct, dir, err := coordinatorAccount(tomlCfg)
+	if err != nil {
+		return nil, err
+	}
+	if dir != "" {
+		args = append(args, "-e", CoordinatorAccountEnv+"="+acct, "-e", account.ConfigDirEnv+"="+dir)
+	}
 	return args, nil
+}
+
+// CoordinatorAccountEnv names the Claude account the coordinator pane
+// runs under; unset means the default account.
+const CoordinatorAccountEnv = "SPORE_COORDINATOR_ACCOUNT"
+
+// coordinatorAccount resolves the configured account to its config
+// dir. A codex coordinator runs no Claude account, and the default
+// account leaves CLAUDE_CONFIG_DIR unset; both return an empty dir.
+func coordinatorAccount(cfg CoordinatorConfig) (name, dir string, err error) {
+	if p := coordinatorProvider(cfg); p != "" && p != "claude" {
+		return "", "", nil
+	}
+	if cfg.Account == "" || cfg.Account == account.Default {
+		return "", "", nil
+	}
+	reg, err := account.Load()
+	if err != nil {
+		return "", "", err
+	}
+	dir, err = reg.Dir(cfg.Account)
+	if err != nil {
+		return "", "", fmt.Errorf("coordinator: %w", err)
+	}
+	return cfg.Account, dir, nil
 }
 
 // coordinatorAgent picks the binary the coordinator session execs.

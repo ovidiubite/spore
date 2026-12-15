@@ -161,6 +161,8 @@ func TestSwapCoordinatorToCodexClearsModel(t *testing.T) {
 	want := [][]string{
 		{"set-environment", "-t", exact, "SPORE_COORDINATOR_PROVIDER", "codex"},
 		{"set-environment", "-t", exact, "-r", "SPORE_COORDINATOR_MODEL"},
+		{"set-environment", "-t", exact, "-r", "SPORE_COORDINATOR_ACCOUNT"},
+		{"set-environment", "-t", exact, "-r", "CLAUDE_CONFIG_DIR"},
 		{"respawn-pane", "-k", "-t", "%7", "-c", f.root,
 			coordinatorShellCommand("/usr/local/bin/spore-coordinator-launch", "/r/role.md")},
 	}
@@ -247,7 +249,7 @@ func TestSwapCoordinatorWrapWaitsForStateMD(t *testing.T) {
 	if !strings.Contains(string(body), "codex coordinator") || !strings.Contains(string(body), "state.md") {
 		t.Errorf("wrap envelope = %s", body)
 	}
-	if len(f.tmux.mutations()) != 3 {
+	if len(f.tmux.mutations()) != 5 {
 		t.Errorf("tmux mutations = %q", f.tmux.mutations())
 	}
 }
@@ -276,7 +278,7 @@ func TestSwapCoordinatorWrapTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Wrapped || res.Config.Driver != "codex" || len(f.tmux.mutations()) != 3 {
+	if res.Wrapped || res.Config.Driver != "codex" || len(f.tmux.mutations()) != 5 {
 		t.Errorf("forced swap: res %+v, mutations %q", res, f.tmux.mutations())
 	}
 }
@@ -396,6 +398,8 @@ func TestSwapCoordinatorRollsBackOnTmuxFailure(t *testing.T) {
 	restore := [][]string{
 		{"set-environment", "-t", exact, "SPORE_COORDINATOR_PROVIDER", "claude"},
 		{"set-environment", "-t", exact, "-r", "SPORE_COORDINATOR_MODEL"},
+		{"set-environment", "-t", exact, "-u", "SPORE_COORDINATOR_ACCOUNT"},
+		{"set-environment", "-t", exact, "-u", "CLAUDE_CONFIG_DIR"},
 	}
 	const prior = "# swapped earlier\n[coordinator]\ndriver = \"claude\"\n"
 	cases := []struct {
@@ -405,9 +409,9 @@ func TestSwapCoordinatorRollsBackOnTmuxFailure(t *testing.T) {
 		wantInErr string
 		wantMuts  int
 	}{
-		{"respawn fails", "respawn-pane", "", "driver override restored, pane untouched, session env restored", 5},
-		{"respawn fails over a prior override", "respawn-pane", prior, "driver override restored, pane untouched, session env restored", 5},
-		{"set-environment fails", "set-environment", "", "driver override and the pane untouched", 3},
+		{"respawn fails", "respawn-pane", "", "driver override restored, pane untouched, session env restored", 9},
+		{"respawn fails over a prior override", "respawn-pane", prior, "driver override restored, pane untouched, session env restored", 9},
+		{"set-environment fails", "set-environment", "", "driver override and the pane untouched", 5},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -441,8 +445,8 @@ func TestSwapCoordinatorRollsBackOnTmuxFailure(t *testing.T) {
 			if len(muts) != c.wantMuts {
 				t.Fatalf("mutations = %q", muts)
 			}
-			if !reflect.DeepEqual(muts[len(muts)-2:], restore) {
-				t.Errorf("restore commands = %q, want %q", muts[len(muts)-2:], restore)
+			if !reflect.DeepEqual(muts[len(muts)-len(restore):], restore) {
+				t.Errorf("restore commands = %q, want %q", muts[len(muts)-len(restore):], restore)
 			}
 		})
 	}
@@ -459,5 +463,105 @@ func TestSwapCoordinatorLeavesProjectTreeAlone(t *testing.T) {
 	}
 	if got, want := f.readOverride(t), "[coordinator]\ndriver = \"codex\"\nmodel = \"gpt-5.5\"\n"; got != want {
 		t.Errorf("driver override = %q, want %q", got, want)
+	}
+}
+
+func TestSwapCoordinatorAccount(t *testing.T) {
+	f := newSwapFixture(t, "", "SPORE_COORDINATOR_PROVIDER=claude\nSPORE_COORDINATOR_MODEL=opus\n")
+	writeAccountRegistry(t, "work", "/h/.claude-accounts/work")
+	exact := "=" + f.session
+
+	res, err := SwapCoordinator(SwapSpec{Session: f.session, Account: "work", AccountSet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Config.Driver != "claude" || res.Config.Model != "opus" || res.Config.Account != "work" {
+		t.Errorf("account-only swap should keep driver and model: %+v", res.Config)
+	}
+	if got, want := f.readOverride(t), "[coordinator]\ndriver = \"claude\"\nmodel = \"opus\"\naccount = \"work\"\n"; got != want {
+		t.Errorf("driver override:\n%q\nwant:\n%q", got, want)
+	}
+	muts := f.tmux.mutations()
+	want := [][]string{
+		{"set-environment", "-t", exact, "SPORE_COORDINATOR_ACCOUNT", "work"},
+		{"set-environment", "-t", exact, "CLAUDE_CONFIG_DIR", "/h/.claude-accounts/work"},
+	}
+	if !reflect.DeepEqual(muts[2:4], want) {
+		t.Errorf("account env = %q, want %q", muts[2:4], want)
+	}
+	if muts[4][0] != "respawn-pane" {
+		t.Errorf("no respawn after the env: %q", muts)
+	}
+
+	// A later model-only swap keeps the account the pane runs.
+	f.tmux.env += "SPORE_COORDINATOR_ACCOUNT=work\nCLAUDE_CONFIG_DIR=/h/.claude-accounts/work\n"
+	f.tmux.calls = nil
+	res, err = SwapCoordinator(SwapSpec{Session: f.session, To: "claude", Model: "sonnet", ModelSet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Config.Account != "work" {
+		t.Errorf("model swap dropped the account: %+v", res.Config)
+	}
+
+	// Back to default: the override loses the key, the env is -r.
+	f.tmux.calls = nil
+	if _, err := SwapCoordinator(SwapSpec{Session: f.session, Account: "default", AccountSet: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.readOverride(t); strings.Contains(got, "account") {
+		t.Errorf("default account left in the override: %q", got)
+	}
+	muts = f.tmux.mutations()
+	want = [][]string{
+		{"set-environment", "-t", exact, "-r", "SPORE_COORDINATOR_ACCOUNT"},
+		{"set-environment", "-t", exact, "-r", "CLAUDE_CONFIG_DIR"},
+	}
+	if !reflect.DeepEqual(muts[2:4], want) {
+		t.Errorf("default account env = %q, want %q", muts[2:4], want)
+	}
+}
+
+func TestSwapCoordinatorAccountRefusals(t *testing.T) {
+	cases := []struct {
+		name, env string
+		spec      SwapSpec
+		wantErr   string
+	}{
+		{"codex target", "", SwapSpec{To: "codex", Account: "work", AccountSet: true}, "codex accounts are not supported"},
+		{"running codex", "SPORE_COORDINATOR_PROVIDER=codex\n", SwapSpec{Account: "work", AccountSet: true}, "codex accounts are not supported"},
+		{"unregistered", "", SwapSpec{To: "claude", Account: "gone", AccountSet: true}, "spore account add gone"},
+		{"nothing to swap", "", SwapSpec{}, "need --to, --account"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newSwapFixture(t, "", c.env)
+			writeAccountRegistry(t, "work", "/h/.claude-accounts/work")
+			c.spec.Session = f.session
+			_, err := SwapCoordinator(c.spec)
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("err = %v, want %q", err, c.wantErr)
+			}
+			f.noOverride(t)
+			if m := f.tmux.mutations(); len(m) != 0 {
+				t.Errorf("tmux mutated: %q", m)
+			}
+		})
+	}
+}
+
+func TestSwapCoordinatorToCodexDropsAccount(t *testing.T) {
+	f := newSwapFixture(t, "", "SPORE_COORDINATOR_PROVIDER=claude\nSPORE_COORDINATOR_ACCOUNT=work\nCLAUDE_CONFIG_DIR=/h/w\n")
+	writeAccountRegistry(t, "work", "/h/w")
+	res, err := SwapCoordinator(SwapSpec{Session: f.session, To: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Config.Account != "" {
+		t.Errorf("codex coordinator kept a Claude account: %+v", res.Config)
+	}
+	muts := f.tmux.mutations()
+	if !reflect.DeepEqual(muts[3], []string{"set-environment", "-t", "=" + f.session, "-r", "CLAUDE_CONFIG_DIR"}) {
+		t.Errorf("CLAUDE_CONFIG_DIR not removed: %q", muts)
 	}
 }
