@@ -120,6 +120,13 @@ func (s RoleSpawnSpec) TmuxArgs() ([]string, error) {
 	if tier := task.LoadAccountTier(s.ProjectRoot); tier != "" {
 		args = append(args, "-e", "SPORE_ACCOUNT_TIER="+tier)
 	}
+	if isClaudeAgent(agent) {
+		env, err := task.WorkerAccountEnv(s.ProjectRoot, meta)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, env...)
+	}
 	if s.Role == "reviewer" {
 		args = append(args, "-e", "SPORE_REVIEWER_INSTANCE="+string(s.ReviewerInstance))
 		args = append(args, "-e", "SPORE_REVIEWER_MODE="+slot.Mode)

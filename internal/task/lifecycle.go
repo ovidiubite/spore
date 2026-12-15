@@ -498,7 +498,7 @@ func ensureSession(tasksDir, slug string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	args, err := workerSessionArgs(projectRoot, slug, session, worktree)
+	args, err := workerSessionArgs(projectRoot, slug, session, worktree, meta)
 	if err != nil {
 		return "", err
 	}
@@ -517,7 +517,7 @@ func ensureSession(tasksDir, slug string) (string, error) {
 
 // workerSessionArgs builds the `tmux new-session` argv for a worker,
 // minus the trailing agent command.
-func workerSessionArgs(projectRoot, slug, session, worktree string) ([]string, error) {
+func workerSessionArgs(projectRoot, slug, session, worktree string, meta frontmatter.Meta) ([]string, error) {
 	project, err := ProjectName(projectRoot)
 	if err != nil {
 		return nil, err
@@ -543,6 +543,13 @@ func workerSessionArgs(projectRoot, slug, session, worktree string) ([]string, e
 	if tier := LoadAccountTier(projectRoot); tier != "" {
 		args = append(args, "-e", "SPORE_ACCOUNT_TIER="+tier)
 	}
+	if isClaudeWorker(meta) {
+		env, err := WorkerAccountEnv(projectRoot, meta)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, env...)
+	}
 	return args, nil
 }
 
@@ -560,6 +567,14 @@ func readTaskMeta(tasksDir, slug string) (frontmatter.Meta, error) {
 		return frontmatter.Meta{}, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return m, nil
+}
+
+func isClaudeWorker(m frontmatter.Meta) bool {
+	switch m.Agent {
+	case "", "claude", "claude-code":
+		return true
+	}
+	return false
 }
 
 // workerAgentCommand returns the agent command for a worker. The

@@ -143,3 +143,41 @@ func TestFleetWorkerAgentSetPrintClear(t *testing.T) {
 		t.Errorf("project root not untouched: %v", entries)
 	}
 }
+
+func TestFleetWorkerAccountSetPrintClear(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	root := t.TempDir()
+	t.Setenv("SPORE_PROJECT_ROOT", root)
+	reg := filepath.Join(state, "spore", "accounts.toml")
+	os.MkdirAll(filepath.Dir(reg), 0o700)
+	if err := os.WriteFile(reg, []byte("[accounts]\nwork = \"/h/work\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runFleet([]string{"worker-account", "gone"}); err == nil {
+		t.Error("unregistered account accepted")
+	}
+	if err := runFleet([]string{"worker-account", "work"}); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if a, err := fleet.EffectiveWorkerAccount(root); err != nil || a != "work" {
+		t.Errorf("after set = %q %v", a, err)
+	}
+	if err := runFleet([]string{"worker-agent", "codex"}); err != nil {
+		t.Fatalf("worker-agent beside account: %v", err)
+	}
+	if err := runFleet([]string{"worker-account", "--clear"}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if a, err := fleet.EffectiveWorkerAccount(root); err != nil || a != "default" {
+		t.Errorf("after clear = %q %v", a, err)
+	}
+	if a, _, _ := fleet.EffectiveWorkerDefault(root); a != "codex" {
+		t.Errorf("clearing the account dropped the worker agent: %q", a)
+	}
+	entries, _ := os.ReadDir(root)
+	if len(entries) != 0 {
+		t.Errorf("project root not untouched: %v", entries)
+	}
+}
