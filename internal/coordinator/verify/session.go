@@ -3,6 +3,7 @@ package verify
 import (
 	"bufio"
 	"encoding/json"
+	"github.com/versality/spore/internal/account"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,8 +13,7 @@ import (
 
 func findSessionFile(slug, projectsDir string) string {
 	if projectsDir == "" {
-		home, _ := os.UserHomeDir()
-		projectsDir = filepath.Join(home, ".claude", "projects")
+		projectsDir = filepath.Join(account.ConfigDir(), "projects")
 	}
 	entries, err := filepath.Glob(filepath.Join(projectsDir, "*--worktrees-"+slug+"*"))
 	if err != nil || len(entries) == 0 {

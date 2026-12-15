@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/versality/spore/internal/account"
 	"io"
 	"io/fs"
 	"net/http"
@@ -76,11 +77,7 @@ func oauthCredsPath() string {
 	if p := os.Getenv("AGENT_BUDGET_CREDS"); p != "" {
 		return p
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", ".credentials.json")
+	return filepath.Join(account.ConfigDir(), ".credentials.json")
 }
 
 func loadCredentials(path string) (*credentialsFile, error) {

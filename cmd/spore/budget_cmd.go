@@ -31,8 +31,11 @@ binary can shadow-soak against the same state file):
                              ~/.local/state/claude-accounts)
   AGENT_BUDGET_STATE_DIR     state directory (default $XDG_STATE_HOME/agent-budget
                              or ~/.local/state/agent-budget)
-  AGENT_BUDGET_PROJECTS      transcript root (default ~/.claude/projects)
-  AGENT_BUDGET_CREDS         OAuth credentials path (default ~/.claude/.credentials.json)
+  AGENT_BUDGET_PROJECTS      transcript root (default $CLAUDE_CONFIG_DIR/projects,
+                             else ~/.claude/projects)
+  AGENT_BUDGET_CREDS         OAuth credentials path (default
+                             $CLAUDE_CONFIG_DIR/.credentials.json, else
+                             ~/.claude/.credentials.json)
   AGENT_BUDGET_USAGE_MIN_INTERVAL_SEC
                              minimum seconds between subscription /usage hits (default 60;
                              0 disables the throttle for tests / operator override)

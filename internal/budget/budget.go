@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/versality/spore/internal/account"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -104,11 +105,7 @@ func projectsDir() (string, error) {
 	if d := os.Getenv("AGENT_BUDGET_PROJECTS"); d != "" {
 		return d, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".claude", "projects"), nil
+	return filepath.Join(account.ConfigDir(), "projects"), nil
 }
 
 func capUSD(env string, def float64) float64 {
